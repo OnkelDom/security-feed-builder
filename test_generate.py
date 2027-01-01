@@ -41,6 +41,8 @@ class Isolation(unittest.TestCase):
             out = root / "result"
             self.assertEqual(g.build(prev, out, 1, fetch), ["ipv6"])
             self.assertEqual(len(calls), 6)
+            self.assertNotEqual(calls[-2], calls[-1])
+            self.assertIn("?refresh=", calls[1])
             self.assertEqual((out / "ipv6.txt").read_text(), "old")
             self.assertEqual((out / "drop_v6.json").read_text(), "old")
             self.assertEqual((out / "domains.txt").read_text(), "new.example\n")
