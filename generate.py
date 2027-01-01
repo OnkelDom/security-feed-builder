@@ -1,6 +1,8 @@
 """Build a validated, environment-neutral snapshot. No site credentials needed."""
 import datetime as dt
 import hashlib
+from email.utils import parsedate_to_datetime
+import urllib.request
 import ipaddress
 import json
 from pathlib import Path
@@ -14,6 +16,14 @@ def require(condition):
 
 
 def download(url):
+    if url.startswith("https://ipv64.net/blocklists/"):
+        with urllib.request.urlopen(url, timeout=30) as reply:
+            require(reply.status == 200 and reply.headers.get("Last-Modified"))
+            stamp = int(parsedate_to_datetime(reply.headers["Last-Modified"]).timestamp())
+            body = reply.read(4194305)
+            require(len(body) <= 4194304)
+        return json.dumps(dict(timestamp=stamp, source=url.split("?")[0],
+                               entries=body.decode("ascii").splitlines())) + "\n"
     return subprocess.check_output(["curl", "--proto", "=https", "-fsS", "--max-time", "50",
                                     "--max-filesize", "30000000", url], text=True)
 
@@ -45,7 +55,23 @@ def check_drop(raw, version, now):
     return [str(n) for n in sorted(nets)]
 
 
+def check_ipv64(raw, version, now):
+    doc = json.loads(raw)
+    require(-3600 < now - doc["timestamp"] < 3 * 86400)
+    require(doc["source"] == SOURCES[f"ipv64_v{version}"][2])
+    entries = doc["entries"]
+    require(isinstance(entries, list))
+    require((3000 <= len(entries) <= 60000) if version == 4 else (10 <= len(entries) <= 5000))
+    nets = {ipaddress.ip_network(line) for line in entries}
+    require(len(nets) == len(entries))
+    require(all(n.version == version and n.prefixlen >= (24 if version == 4 else 48)
+                and n.is_global and not n.is_multicast for n in nets))
+    return [str(n) for n in sorted(nets)]
+
+
 SOURCES = {
+    **{f"ipv64_v{v}": (f"ipv64_v{v}.json", f"ipv64_v{v}.txt",
+                       f"https://ipv64.net/blocklists/ipv64_blocklist_v{v}_v64.txt") for v in (4, 6)},
     "dns": ("tif.mini.txt", "domains.txt", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini.txt"),
     "ipv4": ("drop_v4.json", "ipv4.txt", "https://www.spamhaus.org/drop/drop_v4.json"),
     "ipv6": ("drop_v6.json", "ipv6.txt", "https://www.spamhaus.org/drop/drop_v6.json"),
@@ -72,10 +98,14 @@ def select(key, old, now, fetch=download):
             raw = fetch(url)
             stamp = timestamp(key, raw)
             require(stamp >= minimum)
-            values = check_dns(raw, now) if key == "dns" else check_drop(raw, int(key[-1]), now)
+            if key == "dns":
+                values = check_dns(raw, now)
+            else:
+                validator = check_ipv64 if key.startswith("ipv64_") else check_drop
+                values = validator(raw, int(key[-1]), now)
             print(key, len(values), "age hours", round((now-stamp)/3600, 1))
             return raw, "\n".join(values)+"\n"
-        except (ValueError, KeyError, TypeError, IndexError, subprocess.CalledProcessError) as exc:
+        except (ValueError, KeyError, TypeError, IndexError, subprocess.CalledProcessError, OSError, AttributeError) as exc:
             print(key, "attempt", attempt+1, type(exc).__name__)
             if attempt < 2:
                 time.sleep(3 * 2**attempt)
@@ -87,14 +117,16 @@ def build(previous, out, now, fetch=download):
     data, warnings = {}, []
     for key, (src, plain, _) in SOURCES.items():
         old = {}
-        if previous.exists():
+        initial = key.startswith("ipv64_") and not any(
+            line.endswith(("  "+src, "  "+plain)) for line in manifest)
+        if previous.exists() and not initial:
             for name in (src, plain):
                 value = (previous / name).read_bytes()
                 require(f"{hashlib.sha256(value).hexdigest()}  {name}" in manifest)
                 old[name] = value.decode()
         result = select(key, old.get(src), now, fetch)
         if result is None:
-            if not old:
+            if not old and not key.startswith("ipv64_"):
                 raise ValueError(f"{key}: no valid initial snapshot")
             warnings.append(key)
             print(f"::warning title={key} update rejected::Kept verified previous pair after three failures")
