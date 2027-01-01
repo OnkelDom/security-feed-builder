@@ -24,6 +24,11 @@ runs:
           for file in SHA256SUMS tif.mini.txt domains.txt drop_v{4,6}.json ipv{4,6}.txt; do
             git -C "$GITHUB_WORKSPACE" show "FETCH_HEAD:$file" > "previous/$file"
           done
+          for file in ipv64_v{4,6}.{json,txt}; do
+            if git -C "$GITHUB_WORKSPACE" cat-file -e "FETCH_HEAD:$file" 2>/dev/null; then
+              git -C "$GITHUB_WORKSPACE" show "FETCH_HEAD:$file" > "previous/$file"
+            fi
+          done
         fi
         python3 "$GITHUB_ACTION_PATH/generate.py"
         cd snapshot

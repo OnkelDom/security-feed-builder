@@ -35,12 +35,13 @@ class Isolation(unittest.TestCase):
             calls = []
             def fetch(url):
                 calls.append(url)
-                if "v6" in url or len(calls) == 1:
+                if "drop_v6" in url or len(calls) == 1:
                     raise ValueError()
                 return "new"
             out = root / "result"
-            self.assertEqual(g.build(prev, out, 1, fetch), ["ipv6"])
-            self.assertEqual(len(calls), 6)
+            with patch.object(g, "check_ipv64", return_value=["net"]):
+                self.assertEqual(g.build(prev, out, 1, fetch), ["ipv6"])
+            self.assertEqual(len(calls), 8)
             self.assertNotEqual(calls[-2], calls[-1])
             self.assertIn("?refresh=", calls[1])
             self.assertEqual((out / "ipv6.txt").read_text(), "old")
@@ -48,7 +49,7 @@ class Isolation(unittest.TestCase):
             self.assertEqual((out / "domains.txt").read_text(), "new.example\n")
             self.assertEqual((out / "drop_v4.json").read_text(), "new")
             (prev / "domains.txt").write_text("changed")
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError), patch.object(g, "check_ipv64", return_value=["net"]):
                 g.build(prev, root / "broken", 1, fetch)
 
     def test_regression(self):
@@ -56,3 +57,18 @@ class Isolation(unittest.TestCase):
         import generate as g
         with patch("time.sleep"), patch.object(g, "timestamp", side_effect=[10, 9, 8, 7]):
             self.assertIsNone(g.select("ipv6", "previous", 11, lambda url: "older"))
+
+    def test_ipv64_limits(self):
+        import json
+        import generate as g
+        values = [f"2606:4700:{i:x}::/64" for i in range(20)]
+        def validate(now):
+            return g.check_ipv64(json.dumps(dict(timestamp=500, entries=values,
+                                                 source=g.SOURCES["ipv64_v6"][2])), 6, now)
+        self.assertEqual(len(validate(600)), 20)
+        with self.assertRaises(ValueError):
+            validate(500000)
+        for invalid in ("::/0", "127.0.0.1", "fc00::/64", values[1], "2606:4700::/32"):
+            values[0] = invalid
+            with self.assertRaises(ValueError):
+                validate(600)

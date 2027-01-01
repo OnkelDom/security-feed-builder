@@ -14,3 +14,9 @@ A change is published as one commit. No source data belongs in this repo.
 
 Run python3 -m unittest for offline tests. See [HaGeZi](https://github.com/hagezi/dns-blocklists)
 and [DROP terms](https://www.spamhaus.org/drop/terms/) before use.
+
+IPv64 v64 IPv4 and IPv6 are independent inputs. The JSON files preserve
+source, Last-Modified time and entries. Matching text files contain CIDRs.
+Only use these feeds within the scope of [IPv64 access](https://ipv64.net/v64_blocklists).
+Reject data older than 72 hours. An unavailable first input produces a
+source alert and no pair for that family. Existing sources continue to refresh.
