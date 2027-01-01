@@ -65,7 +65,11 @@ def select(key, old, now, fetch=download):
     minimum = timestamp(key, old) if old else 0
     for attempt in range(3):
         try:
-            raw = fetch(SOURCES[key][2])
+            url = SOURCES[key][2]
+            # Some edge caches serve an older revision even after a successful refresh.
+            if attempt:
+                url += f"?refresh={int(now)//28800}-{attempt}"
+            raw = fetch(url)
             stamp = timestamp(key, raw)
             require(stamp >= minimum)
             values = check_dns(raw, now) if key == "dns" else check_drop(raw, int(key[-1]), now)
