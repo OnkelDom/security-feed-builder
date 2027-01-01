@@ -1,0 +1,45 @@
+name: Build independent security feeds
+description: Validate sources and preserve verified data during partial outages
+inputs:
+  publish:
+    description: Write a validated revision to the caller's published branch
+    default: 'false'
+outputs:
+  stale:
+    description: Comma separated list of rejected sources
+    value: ${{ steps.build.outputs.stale }}
+runs:
+  using: composite
+  steps:
+    - id: build
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$GITHUB_REPOSITORY" != "OnkelDom/security-feed-builder"
+        mkdir -p "$RUNNER_TEMP/feed-build"
+        cd "$RUNNER_TEMP/feed-build"
+        if [[ -n "$(git -C "$GITHUB_WORKSPACE" ls-remote origin refs/heads/published)" ]]; then
+          git -C "$GITHUB_WORKSPACE" fetch --quiet --depth=1 origin refs/heads/published
+          mkdir previous
+          for file in SHA256SUMS tif.mini.txt domains.txt drop_v{4,6}.json ipv{4,6}.txt; do
+            git -C "$GITHUB_WORKSPACE" show "FETCH_HEAD:$file" > "previous/$file"
+          done
+        fi
+        python3 "$GITHUB_ACTION_PATH/generate.py"
+        cd snapshot
+        sha256sum -c SHA256SUMS
+    - if: inputs.publish == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      shell: bash
+      run: |
+        set -euo pipefail
+        git config user.name 'github-actions[bot]'
+        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+        export GIT_INDEX_FILE="$RUNNER_TEMP/feed.index"
+        tree=$(cd "$RUNNER_TEMP/feed-build/snapshot" && git --git-dir="$GITHUB_WORKSPACE/.git" --work-tree=. add -f . && git --git-dir="$GITHUB_WORKSPACE/.git" write-tree)
+        parent=()
+        if [[ -d "$RUNNER_TEMP/feed-build/previous" ]]; then
+          if [[ "$(git rev-parse 'FETCH_HEAD^{tree}')" == "$tree" ]]; then exit 0; fi
+          parent=(-p FETCH_HEAD)
+        fi
+        commit=$(git commit-tree "$tree" "${parent[@]}" -m 'Update validated threat feeds')
+        git push origin "$commit:refs/heads/published"
