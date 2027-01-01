@@ -20,3 +20,11 @@ source, Last-Modified time and entries. Matching text files contain CIDRs.
 Only use these feeds within the scope of [IPv64 access](https://ipv64.net/v64_blocklists).
 Reject data older than 72 hours. An unavailable first input produces a
 source alert and no pair for that family. Existing sources continue to refresh.
+
+The optional Linux consumer edge.py reads an operator-managed JSON file
+at /etc/edge-feed/config.json (repo, interface, trusted CIDRs, tcp and udp
+port arrays, smtp boolean), plus a read-only deploy key named reader and
+pinned GitHub host keys in github. Run --check before the first installation.
+Use --restore at boot and a timer for regular updates. Only the dedicated
+inet edge_feed table is replaced. SMTP reception and SSH are excluded from
+blocking. Local configuration and state stay outside Git.
